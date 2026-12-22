@@ -53,7 +53,7 @@ AI assisted with open weight models and open source software
   drag & drop work without it)
 - kitty* (not a hard requirement, but development and testing is focused on kitty)
 - Auto theming follows the desktop accent, in this priority order:
-  [STTM](https://github.com/NJMRgit/STTM) blur modes (my KDE theme tool),
+  [Klass](https://github.com/NJMRgit/klass) theme modes (formerly STTM),
   [matugen](https://github.com/InioX/matugen) (any WM/shell), or the KDE
   Plasma accent — read from the XDG settings portal, with `kdeglobals` as
   the fallback. See the `auto_theme` section in `assets/example_config.ron`,

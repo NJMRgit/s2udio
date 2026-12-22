@@ -690,7 +690,11 @@ impl ConfigFile {
                 },
             ),
             theme,
-            auto_theme: self.auto_theme,
+            auto_theme: {
+                let mut auto_theme = self.auto_theme;
+                auto_theme.migrate_legacy_paths();
+                auto_theme
+            },
             rewind_to_start_sec: self.rewind_to_start_sec,
             keep_state_on_song_change: self.keep_state_on_song_change,
             reflect_changes_to_playlist: self.reflect_changes_to_playlist,
@@ -787,7 +791,7 @@ pub(crate) fn hover_line(line: &mut ratatui::text::Line) {
     }
 }
 /// Derive the dependent colors from the theme's text color so they track
-/// external theme changes (blur modes) automatically: the pane outlines
+/// external theme changes (Klass modes) automatically: the pane outlines
 /// (borders) match the cava bars' accent color, the selection highlight and
 /// the active tab highlight share the same accent, and the seekbar follows.
 pub(crate) fn derive_theme_accents(theme: &mut UiConfig) {

@@ -1,10 +1,11 @@
-//! The blur-mode (STTM) accent source: watches `~/.blur-schedule` (a shell
-//! snippet setting `_MODE=<mode>`) and reads the active mode's accent color
-//! from `~/.local/bin/blsw`.
+//! The theme-mode (Klass, formerly STTM/blsw) accent source: watches
+//! `~/.klass-schedule` (a shell snippet setting `_MODE=<mode>`) and reads the
+//! active mode's accent color from `~/.local/bin/klass`.
 //!
-//! The blsw script is only *read* — never executed — so s2udio never triggers
-//! the KWin side effects blsw applies. Paths come from the `auto_theme` config
-//! section, so a non-default install works without a rebuild.
+//! The theme script is only *read* — never executed — so s2udio never
+//! triggers the KWin side effects the script applies. Paths come from the
+//! `auto_theme` config section, so a non-default install works without a
+//! rebuild.
 use std::path::Path;
 
 use ratatui::style::Color;
@@ -25,7 +26,7 @@ pub(crate) fn parse_schedule_mode(content: &str) -> Option<String> {
     if mode.is_empty() { None } else { Some(mode) }
 }
 
-/// Extract `NAME=value` (quotes trimmed) from the blsw script.
+/// Extract `NAME=value` (quotes trimmed) from the theme script.
 fn find_var<'a>(content: &'a str, name: &str) -> Option<&'a str> {
     content
         .lines()
@@ -68,15 +69,15 @@ fn parse_tint(value: &str) -> Option<Color> {
     Some(Color::Rgb(((v >> 16) & 0xff) as u8, ((v >> 8) & 0xff) as u8, (v & 0xff) as u8))
 }
 
-/// The mode's dominant color from blsw: the KWin `TINT` / outline color (the
-/// actual theme hue), falling back to the logo color.
+/// The mode's dominant color from the theme script: the KWin `TINT` / outline
+/// color (the actual theme hue), falling back to the logo color.
 pub(crate) fn read_mode_color(cfg: &AutoThemeConfig, mode: &str) -> Option<Color> {
     let path = tilde_expand_path(Path::new(&cfg.sttm_script));
     let content = std::fs::read_to_string(path).ok()?;
     mode_color(&content, mode)
 }
 
-/// The dominant color of `mode` in the blsw definitions.
+/// The dominant color of `mode` in the theme script definitions.
 fn mode_color(content: &str, mode: &str) -> Option<Color> {
     let upper = mode.to_uppercase();
     find_var(content, &format!("{upper}_OUTLINE_COLOR_ACTIVE"))

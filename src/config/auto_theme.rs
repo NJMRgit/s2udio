@@ -4,9 +4,10 @@
 //! Three sources are supported, in this priority order when `source` is
 //! `Auto`:
 //!
-//! 1. `Sttm` — the blur-mode scheduler (`~/.blur-schedule` + `blsw`), the
-//!    original s2udio integration; kept first so an existing blur-mode setup
-//!    keeps winning exactly as it did before auto theming existed.
+//! 1. `Sttm` — the theme-mode scheduler (`~/.klass-schedule` + `klass`,
+//!    formerly STTM's `~/.blur-schedule` + `blsw`), the original s2udio
+//!    integration; kept first so an existing theme-mode setup keeps winning
+//!    exactly as it did before auto theming existed.
 //! 2. `Matugen` — a matugen palette JSON (`~/.cache/matugen/colors.json` by
 //!    convention), the wallpaper-derived accent used across many WMs/shells.
 //! 3. `Kde` — the Plasma accent color, read from the XDG desktop portal
@@ -146,9 +147,9 @@ pub struct AutoThemeConfig {
     /// source's raw color; `0.4` (the default) is the blur watcher's
     /// historical muting.
     pub desaturate: f32,
-    /// The blur-mode schedule file (`_MODE=<mode>`).
+    /// The theme-mode schedule file (`_MODE=<mode>`).
     pub sttm_schedule: String,
-    /// The blur-mode color script. **Read, never executed.**
+    /// The theme-mode color script. **Read, never executed.**
     pub sttm_script: String,
     /// Read the matugen palette from this file only. `None` (the default)
     /// discovers one: `~/.cache/matugen/colors.json`, then
@@ -164,13 +165,38 @@ pub struct AutoThemeConfig {
     pub kdeglobals: String,
 }
 
+impl AutoThemeConfig {
+    /// Default schedule file written by the Klass theme scheduler.
+    pub const DEFAULT_SCHEDULE: &'static str = "~/.klass-schedule";
+    /// Default theme script installed by Klass (formerly `~/.local/bin/blsw`).
+    pub const DEFAULT_SCRIPT: &'static str = "~/.local/bin/klass";
+    /// Legacy STTM paths that older configs pinned in `sttm_schedule` /
+    /// `sttm_script`.
+    pub const LEGACY_SCHEDULE: &'static str = "~/.blur-schedule";
+    pub const LEGACY_SCRIPT: &'static str = "~/.local/bin/blsw";
+
+    /// Move the old STTM defaults to their Klass equivalents. Configs copied
+    /// from an older example config carry those explicit paths, which would
+    /// otherwise keep reading the frozen `~/.blur-schedule` + `blsw` files
+    /// after the scheduler was rolled into Klass. Explicit custom paths are
+    /// left untouched.
+    pub fn migrate_legacy_paths(&mut self) {
+        if self.sttm_schedule == Self::LEGACY_SCHEDULE {
+            self.sttm_schedule = Self::DEFAULT_SCHEDULE.to_owned();
+        }
+        if self.sttm_script == Self::LEGACY_SCRIPT {
+            self.sttm_script = Self::DEFAULT_SCRIPT.to_owned();
+        }
+    }
+}
+
 impl Default for AutoThemeConfig {
     fn default() -> Self {
         Self {
             source: AutoThemeSource::default(),
             desaturate: 0.4,
-            sttm_schedule: "~/.blur-schedule".to_owned(),
-            sttm_script: "~/.local/bin/blsw".to_owned(),
+            sttm_schedule: Self::DEFAULT_SCHEDULE.to_owned(),
+            sttm_script: Self::DEFAULT_SCRIPT.to_owned(),
             matugen_json: None,
             matugen_color: "primary".to_owned(),
             matugen_mode: MatugenMode::default(),
@@ -243,7 +269,30 @@ mod tests {
         assert_eq!(cfg.matugen_mode, MatugenMode::Dark);
         // Unmentioned keys fall back to the defaults.
         assert_eq!(cfg.matugen_color, "primary");
-        assert_eq!(cfg.sttm_schedule, "~/.blur-schedule");
+        assert_eq!(cfg.sttm_schedule, AutoThemeConfig::DEFAULT_SCHEDULE);
+        assert_eq!(cfg.sttm_script, AutoThemeConfig::DEFAULT_SCRIPT);
+    }
+
+    #[test]
+    fn legacy_sttm_paths_migrate_to_klass() {
+        let mut cfg = AutoThemeConfig {
+            sttm_schedule: AutoThemeConfig::LEGACY_SCHEDULE.to_owned(),
+            sttm_script: AutoThemeConfig::LEGACY_SCRIPT.to_owned(),
+            ..AutoThemeConfig::default()
+        };
+        cfg.migrate_legacy_paths();
+        assert_eq!(cfg.sttm_schedule, AutoThemeConfig::DEFAULT_SCHEDULE);
+        assert_eq!(cfg.sttm_script, AutoThemeConfig::DEFAULT_SCRIPT);
+
+        // A custom path is not the legacy default and must be kept.
+        let mut custom = AutoThemeConfig {
+            sttm_schedule: "/tmp/my-schedule".to_owned(),
+            sttm_script: "/tmp/my-theme-script".to_owned(),
+            ..AutoThemeConfig::default()
+        };
+        let before = custom.clone();
+        custom.migrate_legacy_paths();
+        assert_eq!(custom, before);
     }
 
     #[test]

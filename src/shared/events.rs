@@ -580,7 +580,7 @@ pub(crate) enum AppEvent {
     WorkDone(Result<WorkDone>),
     UiEvent(UiAppEvent),
     /// Fired every second by the accent watcher; starts a background resolve
-    /// of the configured accent source (STTM blur mode, matugen or Plasma).
+    /// of the configured accent source (Klass theme mode, matugen or Plasma).
     AccentCheck,
     /// A resolve finished (on its own thread: the KDE source reads D-Bus, so
     /// it must never run on the event loop). `None` = no source has an

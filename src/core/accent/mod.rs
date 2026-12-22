@@ -3,9 +3,10 @@
 //!
 //! Sources, in the `auto` priority order:
 //!
-//! 1. [`sttm`] — the blur-mode scheduler (`~/.blur-schedule` + `blsw`), which
-//!    s2udio has always followed. Kept first so an existing blur-mode install
-//!    keeps the exact accent it had before this module existed.
+//! 1. [`sttm`] — the theme-mode scheduler (`~/.klass-schedule` + `klass`,
+//!    formerly STTM's `~/.blur-schedule` + `blsw`), which s2udio has always
+//!    followed. Kept first so an existing theme-mode install keeps the exact
+//!    accent it had before this module existed.
 //! 2. [`matugen`] — a matugen palette JSON, the wallpaper-derived accent that
 //!    many WMs/shells share.
 //! 3. [`kde`] — the Plasma accent color from the XDG desktop portal, with
@@ -317,11 +318,12 @@ mod tests {
         }
     }
 
-    /// Point a config at a temp dir with a blur schedule + blsw and a matugen
-    /// palette (all file-based, so no desktop is needed).
+    /// Point a config at a temp dir with a theme schedule + script (Klass
+    /// format, same as the old blsw files) and a matugen palette (all
+    /// file-based, so no desktop is needed).
     fn file_sources(dir: &TempDir) -> AutoThemeConfig {
-        let schedule = dir.write("blur-schedule", "_MODE=night\n");
-        let blsw = dir.write("blsw", "NIGHT_OUTLINE_COLOR_ACTIVE=\"0,94,138\"\n");
+        let schedule = dir.write("klass-schedule", "_MODE=night\n");
+        let blsw = dir.write("klass", "NIGHT_OUTLINE_COLOR_ACTIVE=\"0,94,138\"\n");
         let matugen = dir.write(
             "colors.json",
             r##"{ "colors": { "primary": { "default": { "color": "#ff6673" } } } }"##,
