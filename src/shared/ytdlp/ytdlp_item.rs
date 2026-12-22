@@ -277,6 +277,15 @@ fn is_youtube_host(host: &str) -> bool {
     )
 }
 
+/// YouTube auto-generated radio/mix playlists (`list=RD…`, including the
+/// `RDMM…` / `RDCLAK…` variants) are unviewable to yt-dlp: listing them fails
+/// with "This playlist type is unviewable". A shared video link carrying one
+/// still names a real video (`v=…` / `youtu.be/…`), so it must be treated as
+/// that single video rather than as a playlist.
+fn is_mix_playlist_id(id: &str) -> bool {
+    id.starts_with("RD")
+}
+
 impl FromStr for YtDlpContent {
     type Err = YtDlpParseError;
 
@@ -299,8 +308,17 @@ impl FromStr for YtDlpContent {
                     .ok_or_else(|| YtDlpParseError::invalid_yt(s, "cannot-be-a-base"))?
                     .collect_vec();
 
+                let list_id = url
+                    .query_pairs()
+                    .find(|(key, _)| key == "list")
+                    .map(|(_, value)| value.to_string())
+                    .filter(|id| !id.is_empty());
+                // A radio/mix `list=RD…` on a video link is not a listable
+                // playlist; fall through to the single-video branch so the
+                // video can still be played/queued.
+                let playlist_id = list_id.filter(|id| !is_mix_playlist_id(id));
                 let is_playlist_url = segments.contains(&"playlist")
-                    || url.query_pairs().any(|(key, _)| key == "list");
+                    || playlist_id.is_some();
                 // 2026-09-10: the video id does not always live in `?v=`;
                 // Shorts / live / embed / legacy `/v/` links carry it in the
                 // path.
@@ -312,11 +330,12 @@ impl FromStr for YtDlpContent {
                     .filter(|id| !id.is_empty());
 
                 if is_playlist_url {
-                    url.query_pairs()
-                        .find(|(k, _)| k == "list")
-                        .map(|(_, v)| YtDlpPlaylist { id: v.to_string(), kind: YtDlpHost::Youtube })
+                    playlist_id
+                        .map(|id| YtDlpContent::Playlist(YtDlpPlaylist {
+                            id,
+                            kind: YtDlpHost::Youtube,
+                        }))
                         .ok_or_else(|| YtDlpParseError::invalid_yt(s, "no playlist id found"))
-                        .map(YtDlpContent::Playlist)
                 } else {
                     url.query_pairs()
                         .find(|(k, _)| k == "v")
@@ -343,7 +362,7 @@ impl FromStr for YtDlpContent {
                     .query_pairs()
                     .find(|(key, _)| key == "list")
                     .map(|(_, value)| value.to_string())
-                    .filter(|id| !id.is_empty())
+                    .filter(|id| !id.is_empty() && !is_mix_playlist_id(id))
                 {
                     return Ok(YtDlpContent::Playlist(YtDlpPlaylist {
                         id: list_id,
@@ -513,4 +532,49 @@ fn parse_time_value(raw: &str) -> Option<f64> {
     // `0`/`t=0s` is not an offset (nothing to seek to); non-positive or
     // non-finite values are rejected the same way.
     (total.is_finite() && total > 0.0).then_some(total)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_youtube_radio_mix_link_is_the_single_video_not_a_playlist() {
+        for link in [
+            "https://www.youtube.com/watch?v=ZqNb32CoR48&list=RDZqNb32CoR48&t=336",
+            "https://youtu.be/ZqNb32CoR48?list=RDZqNb32CoR48&t=336",
+            "https://music.youtube.com/watch?v=ZqNb32CoR48&list=RDMMabc",
+        ] {
+            match link.parse::<YtDlpContent>().expect("the mix link parses") {
+                YtDlpContent::Single(item) => assert_eq!(item.id, "ZqNb32CoR48", "{link}"),
+                YtDlpContent::Playlist(playlist) => {
+                    panic!("{link} became playlist {} instead of the video", playlist.id)
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_real_playlist_link_is_still_a_playlist() {
+        for link in [
+            "https://www.youtube.com/playlist?list=PL1234567890",
+            "https://www.youtube.com/watch?v=ZqNb32CoR48&list=PL1234567890",
+            "https://youtu.be/ZqNb32CoR48?list=PL1234567890",
+        ] {
+            match link.parse::<YtDlpContent>().expect("the playlist link parses") {
+                YtDlpContent::Playlist(playlist) => {
+                    assert_eq!(playlist.id, "PL1234567890", "{link}")
+                }
+                YtDlpContent::Single(item) => {
+                    panic!("{link} became single video {} instead of the playlist", item.id)
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_youtu_be_mix_link_keeps_its_video_id() {
+        let link = "https://youtu.be/ZqNb32CoR48?list=RDZqNb32CoR48&t=336";
+        assert_eq!(yt_video_id(link).as_deref(), Some("ZqNb32CoR48"));
+    }
 }
