@@ -1,6 +1,6 @@
 use std::{path::PathBuf, str::FromStr};
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 
 use crate::{
     config::cli_config::CliConfig,
@@ -15,9 +15,7 @@ pub fn init_and_download(
     url: &str,
     mut for_each: impl FnMut(PathBuf) -> Result<()>,
 ) -> Result<()> {
-    let Some(cache_dir) = &config.cache_dir else {
-        bail!("Youtube support requires 'cache_dir' to be configured")
-    };
+    let cache_dir = crate::shared::paths::effective_cache_dir(config.cache_dir.as_deref());
 
     if let Err(unsupported_list) = dependencies::is_youtube_supported(&config.address) {
         log::warn!(
@@ -28,7 +26,7 @@ pub fn init_and_download(
         println!("Downloading '{url}'");
     }
 
-    let ytdlp = YtDlp::new(cache_dir.clone());
+    let ytdlp = YtDlp::new(cache_dir);
     let resolved = YtDlpContent::from_str(url)?;
 
     match resolved {

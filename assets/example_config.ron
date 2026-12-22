@@ -4,6 +4,10 @@
 (
     address: "127.0.0.1:6600",
     password: None,
+    // Where yt-dlp downloads, stream metadata and s2udio's other cache files
+    // live. Without this key the app falls back to ~/.cache/s2udio, but
+    // keeping it explicit makes the seeded config complete and unambiguous.
+    cache_dir: "~/.cache/s2udio",
     // The frame budget: the shortest gap between two frames. 60 by default;
     // values up to 240 are accepted (120/144 Hz terminals, a 90 fps feel).
     max_fps: 60,

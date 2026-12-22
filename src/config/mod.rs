@@ -924,6 +924,32 @@ pub mod utils {
         }
 
         #[test]
+        fn example_config_sets_a_working_cache_dir() {
+            let _home_guard = crate::tests::fixtures::HOME_LOCK.lock().unwrap();
+            let _guard = TEST_LOCK.lock().unwrap();
+            ENV.clear();
+            ENV.set("HOME".to_string(), "/home/some_user".to_string());
+            ENV.remove("XDG_CACHE_HOME");
+
+            let file: crate::config::ConfigFile =
+                ron::from_str(include_str!("../../assets/example_config.ron"))
+                    .expect("the example config parses");
+            assert_eq!(
+                file.cache_dir,
+                Some(PathBuf::from("~/.cache/s2udio")),
+                "the seeded config must carry the top-level cache_dir"
+            );
+            let config = file
+                .into_config(crate::config::theme::UiConfig::default(), None, None, true)
+                .expect("example config converts");
+            assert_eq!(
+                config.cache_dir,
+                Some(PathBuf::from("/home/some_user/.cache/s2udio")),
+                "the seeded cache_dir expands like every other config path"
+            );
+        }
+
+        #[test]
         fn torrent_cache_dir_default_is_expanded() {
             let _home_guard = crate::tests::fixtures::HOME_LOCK.lock().unwrap();
             use crate::config::{ConfigFile, UiConfig};

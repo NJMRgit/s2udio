@@ -25,7 +25,7 @@ use crate::{
     shared::{
         events::{AppEvent, ClientRequest, WorkDone, WorkRequest},
         lrc::LrcIndex, macros::try_skip, mpd_query::MpdCommand as QueryCmd,
-        ytdlp::{YtDlp, YtDlpDownloadError},
+        ytdlp::YtDlp,
     },
 };
 pub fn init(
@@ -37,7 +37,9 @@ pub fn init(
     std::thread::Builder::new()
         .name("work".to_owned())
         .spawn(move || {
-            let ytdlp = config.cache_dir.as_ref().map(|dir| YtDlp::new(dir.clone()));
+            let ytdlp = YtDlp::new(
+                crate::shared::paths::effective_cache_dir(config.cache_dir.as_deref()),
+            );
             let cli_config = config.as_ref().into();
             let torrent_config = config.torrent.clone();
             let jellyfin_config_file = config.jellyfin.config_file.clone();
@@ -78,7 +80,7 @@ pub fn init(
                     &event_tx,
                     &cli_config,
                     &torrent_config,
-                    ytdlp.as_ref(),
+                    &ytdlp,
                     &jellyfin_config_file,
                 );
                 try_skip!(
@@ -181,7 +183,7 @@ fn handle_work_request(
     event_tx: &Sender<AppEvent>,
     config: &CliConfig,
     torrent_config: &crate::config::torrent::Torrent,
-    ytdlp: Option<&YtDlp>,
+    ytdlp: &YtDlp,
     jellyfin_config_file: &PathBuf,
 ) -> Result<WorkDone> {
     match request {
@@ -786,9 +788,6 @@ fn handle_work_request(
             })
         }
         WorkRequest::SearchYt { query, kind, limit, interactive, position } => {
-            if ytdlp.is_none() {
-                anyhow::bail!("Youtube support requires 'cache_dir' to be configured")
-            }
             let limit = if interactive { limit } else { 1 };
             let items = YtDlp::search(kind, &query, limit)?;
             Ok(WorkDone::SearchYtResults {
@@ -802,15 +801,6 @@ fn handle_work_request(
         // a failure is carried inside the variant so the modal can show it
         // in place instead of leaving a stuck "Searching…" row.
         WorkRequest::SearchYtModal { request_id, query, kind, limit } => {
-            if ytdlp.is_none() {
-                return Ok(WorkDone::SearchYtModalResults {
-                    request_id,
-                    items: Vec::new(),
-                    error: Some(
-                        "Youtube support requires 'cache_dir' to be configured".to_owned(),
-                    ),
-                });
-            }
             let (items, error) = match YtDlp::search(kind, &query, limit) {
                 Ok(items) => (items, None),
                 Err(err) => (Vec::new(), Some(err.to_string())),
@@ -823,22 +813,8 @@ fn handle_work_request(
         }
         WorkRequest::YtDlpDownload { id, url, spec } => {
             let result = if let Some(spec) = spec.as_ref() {
-                match ytdlp {
-                    Some(ytdlp) => ytdlp.download_stream(&url, spec),
-                    None => YtDlp::new(PathBuf::new()).download_stream(&url, spec),
-                }
+                ytdlp.download_stream(&url, spec)
             } else {
-                let Some(ytdlp) = ytdlp else {
-                    return Ok(WorkDone::YtDlpDownloaded {
-                        id,
-                        result: Err(
-                            YtDlpDownloadError::InvalidConfig(
-                                "Youtube support requires 'cache_dir' to be configured",
-                            ),
-                        ),
-                        spec: None,
-                    });
-                };
                 ytdlp.download_single(&url)
             };
             Ok(WorkDone::YtDlpDownloaded {
@@ -848,18 +824,6 @@ fn handle_work_request(
             })
         }
         WorkRequest::YtDlpResolvePlaylist { playlist, action } => {
-            // 2026-11-25: no `cache_dir` is a *result*, not a work error —
-            // bailing here reached the event loop's generic `WorkDone(Err)`
-            // arm, which only prints the message, so the import's
-            // `Loading playlist…` row was never taken down and the audio
-            // queue spun forever (reported live). Same shape as a listing
-            // that failed.
-            let Some(ytdlp) = ytdlp else {
-                return Ok(WorkDone::YtDlpPlaylistFailed {
-                    action,
-                    error: "Youtube support requires 'cache_dir' to be configured".to_owned(),
-                });
-            };
             // Round 83: listing the playlist is one fast yt-dlp call (it
             // carries each item's title). What happens next is what the
             // action decides: the popup's queue rows enqueue stream entries

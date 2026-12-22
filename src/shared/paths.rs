@@ -190,6 +190,19 @@ pub fn resolve_bin(name: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// The concrete cache dir s2udio should use: an explicit `cache_dir` from the
+/// config when present, else the default `~/.cache/s2udio`
+/// (`$XDG_CACHE_HOME/s2udio`). Core features such as yt-dlp playlist listing,
+/// search and downloads must keep working even when a config leaves the key
+/// unset (the shipped example used to omit it, which silently disabled them).
+pub fn effective_cache_dir(cache_dir: Option<&Path>) -> PathBuf {
+    if let Some(dir) = cache_dir {
+        return dir.to_path_buf();
+    }
+    s2udio_cache_dir()
+        .unwrap_or_else(|| tilde_expand("~/.cache/s2udio").into_owned().into())
+}
+
 /// One s2udio cache **file**, honoring an explicit cache dir and the legacy
 /// `~/.cache/rmpc` location when the new dir does not hold the file yet.
 ///
@@ -201,9 +214,7 @@ pub fn s2udio_cache_path(cache_dir: Option<&Path>, file: &str) -> PathBuf {
     if let Some(dir) = cache_dir {
         return dir.join(file);
     }
-    let new = s2udio_cache_dir()
-        .unwrap_or_else(|| tilde_expand("~/.cache/s2udio").into_owned().into())
-        .join(file);
+    let new = effective_cache_dir(None).join(file);
     let legacy: PathBuf = tilde_expand("~/.cache/rmpc").into_owned().into();
     if new.exists() {
         new
@@ -217,6 +228,27 @@ pub fn s2udio_cache_path(cache_dir: Option<&Path>, file: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn effective_cache_dir_defaults_when_absent_and_honors_explicit() {
+        let _home_guard = crate::tests::fixtures::HOME_LOCK.lock().unwrap();
+        use crate::shared::env::ENV;
+        ENV.set("HOME".to_string(), "/home/some_user".to_string());
+        ENV.remove("XDG_CACHE_HOME");
+
+        assert_eq!(
+            effective_cache_dir(None),
+            PathBuf::from("/home/some_user/.cache/s2udio"),
+            "a config without cache_dir still gets the s2udio cache dir"
+        );
+        assert_eq!(
+            effective_cache_dir(Some(Path::new("/custom/cache"))),
+            PathBuf::from("/custom/cache"),
+            "an explicit config value wins"
+        );
+
+        ENV.remove("HOME");
+    }
 
     #[test]
     fn theme_paths_prefer_the_s2udio_theme_dir() {
