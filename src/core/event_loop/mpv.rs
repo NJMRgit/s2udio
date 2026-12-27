@@ -365,11 +365,15 @@ pub(super) fn session_ended(ctx: &mut Ctx, ui: &mut Ui, state: &mut MpvState) {
     // sessions and the next launch is started with `--volume=<MPD volume>`,
     // so this is what makes a volume changed inside mpv's own window (its
     // 9/0 keys, the KDE media keys on the mpv stream) survive the exit.
-    // Best effort: MPD may have no mixer at all (`volume: -1`).
-    if let Some(volume) = ctx.mpv.volume {
+    // Keep the local status copy too: an output with no mixer ignores
+    // `setvol` (and omits `volume`), yet the next launch must still remember
+    // the chosen level instead of falling back to the default.
+    if let Some(volume) = ctx.mpv.volume.get() {
+        let volume = volume.min(100);
+        ctx.status.volume = crate::mpd::commands::Volume::new(u32::from(volume));
         ctx.command(move |client| {
             use crate::mpd::mpd_client::{MpdClient, ValueChange};
-            if let Err(err) = client.volume(ValueChange::Set(u32::from(volume.min(100)))) {
+            if let Err(err) = client.volume(ValueChange::Set(u32::from(volume))) {
                 log::debug!(error:? = err; "MPD rejected the final video volume (no mixer)");
             }
             Ok(())
@@ -452,7 +456,7 @@ pub(super) fn poll(ctx: &mut Ctx, ui: &mut Ui, state: &mut MpvState) -> PollResu
     ctx.mpv.position = position;
     ctx.mpv.paused = paused;
     ctx.mpv.duration = duration;
-    ctx.mpv.volume = volume;
+    ctx.mpv.volume.set(volume);
     let source_after = ctx.mpv.active
         && (!paused || ctx.status.state != crate::mpd::commands::State::Play);
     if source_before != source_after
@@ -755,7 +759,15 @@ pub(super) fn poll(ctx: &mut Ctx, ui: &mut Ui, state: &mut MpvState) -> PollResu
 // the MPRIS state file) while the video kept playing.
 const MPV_START_GRACE: Duration = Duration::from_secs(10);
 
-pub(super) fn forward_volume(ctx: &mut Ctx, volume: crate::mpd::commands::volume::Volume) {
+/// Apply an MPD mixer update. `None` means the output has no mixer (the
+/// `getvol` reply carried no volume, or `volume: -1`): leave the local and
+/// mpv volume untouched instead of letting a missing reply reset it. Returns
+/// whether anything changed (so the caller only re-renders then).
+pub(super) fn forward_volume(
+    ctx: &mut Ctx,
+    volume: Option<crate::mpd::commands::volume::Volume>,
+) -> bool {
+    let Some(volume) = volume else { return false };
     let new_volume = *volume.value();
     ctx.status.volume = volume;
     // MPRIS clients (the KDE media widget / media
@@ -769,8 +781,9 @@ pub(super) fn forward_volume(ctx: &mut Ctx, volume: crate::mpd::commands::volume
         && let Some(socket) = ctx.mpv.socket.clone()
     {
         crate::core::mpv::mpv_exchange_volume(&socket, f64::from(new_volume));
-        ctx.mpv.volume = Some(new_volume as u8);
+        ctx.mpv.volume.set(Some(new_volume as u8));
     }
+    true
 }
 
 pub(super) fn pause_for_mpd_start() {
@@ -1151,8 +1164,9 @@ fn prompt_video_resume(ctx: &mut Ctx, title: &str, seconds: f64, key: String) {
 
 #[cfg(test)]
 mod tests {
-    use super::{apply_pending_resume, should_prompt_resume};
+    use super::{apply_pending_resume, forward_volume, should_prompt_resume};
     use crate::core::mpv::PendingResume;
+    use crate::mpd::commands::{Volume, volume::Bound as _};
 
     fn rig() -> crate::ctx::Ctx {
         let (app_tx, app_rx) = crossbeam::channel::unbounded();
@@ -1237,5 +1251,25 @@ mod tests {
         assert!(!should_prompt_resume(10.0));
         assert!(should_prompt_resume(10.001));
         assert!(should_prompt_resume(3600.0));
+    }
+
+    /// A no-mixer MPD answers `getvol` with no volume (or `volume: -1`) and
+    /// still emits a Mixer event after `setvol`. That reply must not reset the
+    /// video volume (previously it parsed as 0 and pushed 0 to mpv).
+    #[test]
+    fn a_no_mixer_volume_reply_does_not_clobber_the_video_volume() {
+        let mut ctx = rig();
+        ctx.status.volume = Volume::new(100);
+        ctx.mpv.active = true;
+        ctx.mpv.paused = false;
+        ctx.mpv.socket = Some("/nonexistent/s2u-no-mpv.sock".into());
+        ctx.mpv.volume.set(Some(35));
+
+        assert!(!forward_volume(&mut ctx, None), "nothing to apply or re-render");
+        assert_eq!(*ctx.status.volume.value(), 100);
+        assert_eq!(ctx.mpv.volume.get(), Some(35), "the video keeps its own level");
+
+        assert!(forward_volume(&mut ctx, Some(Volume::new(42))));
+        assert_eq!(*ctx.status.volume.value(), 42);
     }
 }

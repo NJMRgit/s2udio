@@ -934,18 +934,12 @@ impl Ui {
                     }
                 }
                 GlobalAction::VolumeUp => {
-                    let step = ctx.config.volume_step;
-                    ctx.command(move |client| {
-                        client.volume(ValueChange::Increase(step.into()))?;
-                        Ok(())
-                    });
+                    let step = i32::from(ctx.config.volume_step);
+                    crate::core::mpv::adjust_volume(ctx, step);
                 }
                 GlobalAction::VolumeDown => {
-                    let step = ctx.config.volume_step;
-                    ctx.command(move |client| {
-                        client.volume(ValueChange::Decrease(step.into()))?;
-                        Ok(())
-                    });
+                    let step = i32::from(ctx.config.volume_step);
+                    crate::core::mpv::adjust_volume(ctx, -step);
                 }
                 GlobalAction::CrossfadeUp => {
                     let current_xfade = ctx.status.xfade.unwrap_or(0);

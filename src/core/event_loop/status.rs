@@ -573,8 +573,9 @@ pub(super) fn handle_mpd_command_finished(
             *render_wanted = true;
         }
         (GLOBAL_VOLUME_UPDATE, None, MpdQueryResult::Volume(volume)) => {
-            mpv::forward_volume(ctx, volume);
-            *render_wanted = true;
+            if mpv::forward_volume(ctx, volume) {
+                *render_wanted = true;
+            }
         }
         (GLOBAL_QUEUE_UPDATE, None, MpdQueryResult::Queue(queue)) => {
             queue_update::handle_queue_update(ctx, ui, queue, render_wanted);

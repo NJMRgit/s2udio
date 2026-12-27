@@ -74,6 +74,9 @@ impl FromMpd for Status {
                 );
                 self.volume = Volume::new(100);
             }
+            // A newer MPD omits the key entirely when the output has no
+            // mixer; `Volume::default` is 100 so a status without it also
+            // launches mpv at full volume instead of silent.
             "volume" => self.volume = Volume::new(value.parse().logerr(key, &value)?),
             "repeat" => self.repeat = value != "0",
             "random" => self.random = value != "0",
@@ -226,14 +229,22 @@ mod tests {
         assert_eq!(OnOffOneshot::On.cycle(), OnOffOneshot::Off);
     }
 
-    /// `volume: -1` means "no mixer": full volume comes out of the output,
-    /// so the status must not report 0 (that made every mpv launch silent).
+    /// `volume: -1` or a missing `volume` key means "no mixer": full volume
+    /// comes out of the output, so the status must not report 0 (that made
+    /// every mpv launch silent).
     #[test]
     fn no_mixer_volume_is_full_not_zero() {
         use crate::{
             mpd::FromMpd,
             mpd::commands::{Volume, volume::Bound as _},
         };
+
+        let missing = super::Status::default();
+        assert_eq!(
+            *missing.volume.value(),
+            100,
+            "a status with no volume key reports full scale, not 0"
+        );
 
         let mut status = super::Status::default();
         status.next_internal("volume", "-1".to_owned()).unwrap();

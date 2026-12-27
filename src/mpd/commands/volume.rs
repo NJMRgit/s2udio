@@ -3,8 +3,18 @@ use serde::Serialize;
 
 use crate::mpd::{FromMpd, LineHandled, errors::MpdError};
 
-#[derive(Debug, Serialize, Default, PartialEq, AsRef, Clone, Copy)]
+#[derive(Debug, Serialize, PartialEq, AsRef, Clone, Copy)]
 pub struct Volume(u32);
+
+impl Default for Volume {
+    fn default() -> Self {
+        // An output with no mixer (MPD omits the `volume` status key, or
+        // reports `volume: -1`) plays at full scale. A default of 0 made
+        // every mpv launch start silent and every empty volume reply reset
+        // the video volume to 0.
+        Self(100)
+    }
+}
 
 impl Bound<u32> for Volume {
     fn value(&self) -> &u32 {
@@ -57,6 +67,13 @@ pub trait Bound<T> {
     fn dec_by(&mut self, step: T) -> &Self;
 }
 
+/// The reply to MPD's `getvol`. `None` means the output has no mixer: MPD
+/// answers `getvol` with just `OK` (newer versions) or `volume: -1` (older
+/// versions). This is kept distinct from a real `0` volume so a mixer event
+/// without a mixer cannot reset the video volume to zero or full scale.
+#[derive(Debug, Default)]
+pub(crate) struct MixerVolume(pub Option<Volume>);
+
 impl FromMpd for Volume {
     fn next_internal(&mut self, key: &str, value: String) -> Result<LineHandled, MpdError> {
         if key == "volume" {
@@ -70,9 +87,24 @@ impl FromMpd for Volume {
     }
 }
 
+impl FromMpd for MixerVolume {
+    fn next_internal(&mut self, key: &str, value: String) -> Result<LineHandled, MpdError> {
+        if key == "volume" {
+            self.0 = if value == "-1" {
+                None
+            } else {
+                Some(Volume::new(value.parse()?))
+            };
+            Ok(LineHandled::Yes)
+        } else {
+            Ok(LineHandled::No { value })
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Bound as _, Volume};
+    use super::{Bound as _, MixerVolume, Volume};
     use crate::mpd::FromMpd;
 
     #[test]
@@ -83,5 +115,31 @@ mod tests {
 
         volume.next_internal("volume", "65".to_owned()).unwrap();
         assert_eq!(*volume.value(), 65);
+    }
+
+    #[test]
+    fn default_volume_is_full_scale() {
+        assert_eq!(*Volume::default().value(), 100);
+    }
+
+    /// `getvol` on a no-mixer output comes back with no `volume` line (MPD
+    /// 0.25) or `volume: -1` (older MPDs). Both must read as "no mixer"
+    /// rather than as a 0% volume, so a Mixer idle event cannot push 0 to mpv.
+    #[test]
+    fn getvol_without_a_mixer_is_none() {
+        let empty = MixerVolume::default();
+        assert!(empty.0.is_none(), "an empty getvol reply means no mixer");
+
+        let mut minus_one = MixerVolume::default();
+        minus_one.next_internal("volume", "-1".to_owned()).unwrap();
+        assert!(minus_one.0.is_none(), "volume: -1 means no mixer");
+
+        let mut real = MixerVolume::default();
+        real.next_internal("volume", "42".to_owned()).unwrap();
+        assert_eq!(real.0.map(|v| *v.value()), Some(42));
+
+        let mut zero = MixerVolume::default();
+        zero.next_internal("volume", "0".to_owned()).unwrap();
+        assert_eq!(zero.0.map(|v| *v.value()), Some(0), "a real zero stays zero");
     }
 }

@@ -134,9 +134,10 @@ pub struct MpvSession {
     pub duration: f64,
     pub position: f64,
     pub paused: bool,
-    /// mpv's volume (0-100), read by the poll. `None` until the first
-    /// read; the volume bar falls back to the MPD volume meanwhile.
-    pub volume: Option<u8>,
+    /// mpv's volume (0-100), read by the poll and updated immediately by
+    /// [`set_volume`]. `None` until the first read; the volume bar falls
+    /// back to the MPD volume meanwhile.
+    pub volume: std::cell::Cell<Option<u8>>,
     /// A resume seek the Continue button armed: `(seconds, attempts, when
     /// the last attempt was made)`. mpv drops a seek aimed at an entry it
     /// has not finished loading, so the poll retries it until playback has
@@ -302,7 +303,7 @@ fn detect_mpv_session_at(ctx: &mut Ctx, socket: std::path::PathBuf) -> bool {
     ctx.mpv.duration = duration;
     ctx.mpv.position = position;
     ctx.mpv.paused = paused;
-    ctx.mpv.volume = volume;
+    ctx.mpv.volume.set(volume);
     ctx.mpv.resume_seek.set(None);
     *ctx.mpv.resume_prompted_for.borrow_mut() = None;
     *ctx.mpv.resume_fetch_item.borrow_mut() = None;
@@ -1727,7 +1728,7 @@ pub fn persist_mpv_prefs(ctx: &Ctx) {
 pub fn ui_volume(ctx: &Ctx) -> u32 {
     use crate::mpd::commands::volume::Bound as _;
     if mpv_is_ui_source(ctx) {
-        u32::from(ctx.mpv.volume.unwrap_or(*ctx.status.volume.value() as u8))
+        u32::from(ctx.mpv.volume.get().unwrap_or(*ctx.status.volume.value() as u8))
     } else {
         *ctx.status.volume.value()
     }
@@ -1745,6 +1746,9 @@ pub fn set_volume(ctx: &Ctx, new_volume: u32) {
     use crate::mpd::mpd_client::{MpdClient, ValueChange};
     if mpv_is_ui_source(ctx) && let Some(socket) = ctx.mpv.socket.clone() {
         mpv_exchange_volume(&socket, f64::from(new_volume));
+        // Mirror it at once so the bar follows without waiting for the next
+        // poll, and rapid key repeats base the next step on this value.
+        ctx.mpv.volume.set(Some(new_volume as u8));
         ctx.command(move |client| {
             if let Err(err) = client.volume(ValueChange::Set(new_volume)) {
                 log::debug!(error:? = err; "MPD rejected the video volume (no mixer)");
@@ -1759,13 +1763,23 @@ pub fn set_volume(ctx: &Ctx, new_volume: u32) {
     }
 }
 
+/// Raise or lower the active source's volume by `delta` percent, clamped to
+/// 0..=100. A video's mpv volume is the target while mpv owns the UI; MPD
+/// otherwise (header scroll and the global VolumeUp/VolumeDown actions use
+/// the same routing as the visible sliders).
+pub fn adjust_volume(ctx: &Ctx, delta: i32) {
+    let current = i32::try_from(ui_volume(ctx)).unwrap_or(100);
+    let next = (current + delta).clamp(0, 100);
+    set_volume(ctx, next as u32);
+}
+
 
 
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use std::io::Write;
+    use std::io::{BufRead, Write};
     use std::os::unix::net::UnixListener;
     use std::path::Path;
 
@@ -2167,6 +2181,65 @@ mod tests {
         assert_eq!(state.3, Some(71), "volume stays in slot 3");
         assert_eq!(state.4, Some(0), "playlist-pos stays in slot 4");
         assert_eq!(state.5, Some(1), "playlist-count stays in slot 5");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Capture the JSON line one mpv IPC command sends, answering success so
+    /// `mpv_exchange` returns immediately.
+    fn capture_mpv_command(socket: &Path, received: crossbeam::channel::Sender<String>) {
+        let _ = std::fs::remove_file(socket);
+        let listener = UnixListener::bind(socket).unwrap();
+        std::thread::spawn(move || {
+            if let Ok((stream, _)) = listener.accept() {
+                let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+                let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                if reader.read_line(&mut line).is_ok_and(|n| n > 0) {
+                    let _ = received.send(line);
+                    let mut writer = stream;
+                    let _ = writeln!(writer, r#"{{"error":"success"}}"#);
+                    let _ = writer.flush();
+                }
+            }
+        });
+    }
+
+    /// Volume adjustment while a video owns the UI goes to mpv (not only to
+    /// MPD, whose no-mixer `setvol` is a no-op). The local mpv volume is
+    /// mirrored immediately so the bar and rapid repeats use the new level.
+    #[test]
+    fn adjusting_volume_targets_mpv_when_a_video_owns_the_ui() {
+        let dir = std::env::temp_dir().join(format!("mpv-vol-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let socket = dir.join("mpv.sock");
+        let (tx, rx) = crossbeam::channel::bounded(1);
+        capture_mpv_command(&socket, tx);
+
+        let mut ctx = resume_test_ctx();
+        ctx.mpv.active = true;
+        ctx.mpv.paused = false;
+        ctx.mpv.socket = Some(socket);
+        ctx.mpv.volume.set(Some(40));
+
+        super::adjust_volume(&ctx, 5);
+
+        let command = rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("mpv received the volume command");
+        assert_eq!(
+            command.trim(),
+            r#"{"command":["set_property","volume",45]}"#,
+            "the video's volume is raised in mpv"
+        );
+        assert_eq!(ctx.mpv.volume.get(), Some(45), "the local bar follows at once");
+
+        // Clamping stays within 0..=100 even when the video volume is unknown
+        // or the step overshoots.
+        ctx.mpv.socket = Some(dir.join("missing.sock"));
+        super::adjust_volume(&ctx, 500);
+        assert_eq!(ctx.mpv.volume.get(), Some(100));
+        super::adjust_volume(&ctx, -500);
+        assert_eq!(ctx.mpv.volume.get(), Some(0));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -162,8 +162,8 @@ impl MpdClient for TestMpdClient {
         todo!()
     }
 
-    fn get_volume(&mut self) -> MpdResult<Volume> {
-        Ok(self.volume)
+    fn get_volume(&mut self) -> MpdResult<Option<Volume>> {
+        Ok(Some(self.volume))
     }
 
     fn set_volume(&mut self, volume: Volume) -> MpdResult<()> {

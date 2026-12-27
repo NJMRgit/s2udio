@@ -479,7 +479,7 @@ pub fn write_mpv_mpris_state(ctx: &Ctx) {
         { "title" : ctx.mpv.title, "artist" : ctx.mpv.artist, "art" : art, "playing" : !
         ctx.mpv.paused, "position" : ctx.mpv.position, "duration" : duration, "socket" :
         socket, "item_id" : ctx.mpv.item_id.clone().unwrap_or_default(), "volume" : ctx
-        .mpv.volume, "playlist" : playlist, "playlist_pos" : ctx.mpv.playlist_pos.get(),
+        .mpv.volume.get(), "playlist" : playlist, "playlist_pos" : ctx.mpv.playlist_pos.get(),
         }
     );
     if let Some(parent) = path.parent() {

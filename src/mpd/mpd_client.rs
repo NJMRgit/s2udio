@@ -14,7 +14,7 @@ use super::{
         list_playlist::FileList, mpd_config::MpdConfig, outputs::Outputs,
         status::OnOffOneshot,
         stickers::{Sticker, Stickers, StickersWithFile},
-        volume::Bound,
+        volume::{Bound, MixerVolume},
     },
     errors::{ErrorCode, MpdError, MpdFailureResponse},
     proto_client::{ProtoClient, SocketClient},
@@ -228,7 +228,7 @@ pub trait MpdClient: Sized {
     fn idle(&mut self, subsystem: Option<IdleEvent>) -> MpdResult<Vec<IdleEvent>>;
     fn enter_idle(&mut self, subsystem: Option<IdleEvent>) -> MpdResult<()>;
     fn noidle(&mut self) -> MpdResult<()>;
-    fn get_volume(&mut self) -> MpdResult<Volume>;
+    fn get_volume(&mut self) -> MpdResult<Option<Volume>>;
     fn set_volume(&mut self, volume: Volume) -> MpdResult<()>;
     /// Set playback volume relative to current
     fn volume(&mut self, change: ValueChange) -> MpdResult<()>;
@@ -508,8 +508,10 @@ impl MpdClient for Client<'_> {
     fn noidle(&mut self) -> MpdResult<()> {
         self.send_noidle().and_then(|()| self.read_ok())
     }
-    fn get_volume(&mut self) -> MpdResult<Volume> {
-        self.send_get_volume().and_then(|()| self.read_response())
+    fn get_volume(&mut self) -> MpdResult<Option<Volume>> {
+        self.send_get_volume()
+            .and_then(|()| self.read_response::<MixerVolume>())
+            .map(|mixer| mixer.0)
     }
     fn set_volume(&mut self, volume: Volume) -> MpdResult<()> {
         self.send_set_volume(volume).and_then(|()| self.read_ok())

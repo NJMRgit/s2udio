@@ -4,7 +4,7 @@ use ratatui::{Frame, prelude::Rect};
 use super::Pane;
 use crate::{
     ctx::Ctx,
-    mpd::mpd_client::{MpdClient, ValueChange},
+    mpd::mpd_client::MpdClient,
     shared::{
         keys::ActionEvent,
         mouse_event::{MouseEvent, MouseEventKind},
@@ -51,18 +51,12 @@ impl Pane for HeaderPane {
                 });
             }
             MouseEventKind::ScrollUp => {
-                let volume_step = ctx.config.volume_step.into();
-                ctx.command(move |client| {
-                    client.volume(ValueChange::Increase(volume_step))?;
-                    Ok(())
-                });
+                let step = i32::from(ctx.config.volume_step);
+                crate::core::mpv::adjust_volume(ctx, step);
             }
             MouseEventKind::ScrollDown => {
-                let volume_step = ctx.config.volume_step.into();
-                ctx.command(move |client| {
-                    client.volume(ValueChange::Decrease(volume_step))?;
-                    Ok(())
-                });
+                let step = i32::from(ctx.config.volume_step);
+                crate::core::mpv::adjust_volume(ctx, -step);
             }
             _ => {}
         }
