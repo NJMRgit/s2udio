@@ -728,6 +728,14 @@ use super::{Areas, QueuePane};
         pane
     }
 
+    fn audio_pane(ctx: &crate::ctx::Ctx) -> QueuePane {
+        ctx.queue_tab.set(crate::ctx::QueueTabMode::Audio);
+        let mut pane = QueuePane::new(ctx);
+        pane.queue.items = QueuePane::local_queue_for_test(ctx);
+        pane.queue.state.set_content_len(Some(pane.queue.items.len()));
+        pane
+    }
+
     /// Render the pane once and return the table area (so the row maths
     /// below line up with the drawn rows).
     fn render(pane: &mut QueuePane, ctx: &crate::ctx::Ctx) -> Rect {
@@ -911,6 +919,59 @@ use super::{Areas, QueuePane};
             hovered,
             "hover wins over the selection highlight on the selected row"
         );
+        ctx.set_mouse_pos(None);
+    }
+
+    #[test]
+    fn selected_and_hovered_queue_rows_use_independent_foregrounds() {
+        use ratatui::style::{Color, Modifier, Style};
+
+        use crate::mpd::commands::Song;
+
+        let (mut ctx, _tx) = queue_ctx();
+        ctx.queue = (0..3)
+            .map(|i| Song {
+                id: i + 1,
+                file: format!("/music/track{i}.flac"),
+                ..Default::default()
+            })
+            .collect();
+        let current_fg = Color::Rgb(0, 0, 0);
+        let current_bg = Color::Rgb(0x34, 0x7e, 0x99);
+        let hover_fg = Color::Rgb(255, 255, 255);
+        let hover_bg = Color::Rgb(0x20, 0x53, 0x66);
+        let mut config = ctx.config.as_ref().clone();
+        config.theme.text_color = None;
+        config.theme.current_item_style = Style::default()
+            .fg(current_fg)
+            .bg(current_bg)
+            .add_modifier(Modifier::BOLD);
+        config.theme.hovered_item_style = Style::default()
+            .fg(hover_fg)
+            .bg(hover_bg)
+            .add_modifier(Modifier::BOLD);
+        ctx.config = std::sync::Arc::new(config);
+
+        let mut pane = audio_pane(&ctx);
+        let table = render(&mut pane, &ctx);
+        pane.queue.select_idx(0, 0);
+        ctx.set_mouse_pos(Some(ratatui::layout::Position {
+            x: table.x + 1,
+            y: table.y + 2,
+        }));
+
+        let backend = TestBackend::new(80, 24);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal
+            .draw(|frame| pane.render(frame, Rect::new(0, 0, 80, 24), &ctx).unwrap())
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        let selected = buf[(table.x + 1, table.y)].style();
+        assert_eq!(selected.fg, Some(current_fg), "selected row keeps current ink");
+        assert_eq!(selected.bg, Some(current_bg), "selected row keeps current fill");
+        let hovered = buf[(table.x + 1, table.y + 2)].style();
+        assert_eq!(hovered.fg, Some(hover_fg), "hovered row paints its own ink");
+        assert_eq!(hovered.bg, Some(hover_bg), "hovered row paints its own fill");
         ctx.set_mouse_pos(None);
     }
 

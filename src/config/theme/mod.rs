@@ -73,7 +73,10 @@ pub struct UiConfig {
     pub marked_item_style: Style,
     /// Highlight for the row under the mouse: the selection highlight effect
     /// slightly brighter (bg 0.58 vs the selection's 0.50) but dimmer than
-    /// multi-selected rows (0.65). Derived by `derive_theme_accents`.
+    /// multi-selected rows (0.65). `derive_theme_accents` owns its background
+    /// only; the theme's own foreground and modifiers are kept, so hovered
+    /// rows do not have to share `current_item_style`'s ink. When the theme
+    /// omits `hovered_item_style`, it is seeded from `current_item_style`.
     pub hovered_item_style: Style,
     pub highlight_border_style: Style,
     pub column_widths: [u16; 3],
@@ -126,6 +129,10 @@ pub struct UiConfigFile {
     pub(super) borders_style: Option<StyleFile>,
     pub(super) highlighted_item_style: Option<StyleFile>,
     pub(super) current_item_style: Option<StyleFile>,
+    /// Optional independent style for the row under the mouse. Omitted =
+    /// inherit `current_item_style` (and the accent-derived hover background
+    /// when `text_color` is set).
+    pub(super) hovered_item_style: Option<StyleFile>,
     pub(super) highlight_border_style: Option<StyleFile>,
     #[deprecated]
     pub(super) show_song_table_header: bool,
@@ -177,6 +184,7 @@ impl UiConfigFile {
                 bg: Some("blue".to_string()),
                 modifiers: Some(Modifiers::Bold),
             }),
+            hovered_item_style: None,
             highlight_border_style: Some(StyleFile {
                 fg: Some("blue".to_string()),
                 bg: None,
@@ -405,6 +413,11 @@ impl TryFrom<UiConfigFile> for UiConfig {
         let fallback_border_fg = Color::White;
         let border_set_lib: BorderSetLib = value.border_symbol_sets.try_into()?;
         let components = convert_components(value.components, &border_set_lib)?;
+        let current_item_style = value.current_item_style.to_config_or(None, None)?;
+        let hovered_item_style = match value.hovered_item_style {
+            Some(style) => style.to_config_or(None, None)?,
+            None => current_item_style,
+        };
 
         Ok(Self {
             layout: value.layout.convert(&components, &border_set_lib)?,
@@ -450,9 +463,9 @@ impl TryFrom<UiConfigFile> for UiConfig {
                 inactive_style: value.tab_bar.inactive_style.to_config_or(None, header_bg_color)?,
             },
             highlighted_item_style: value.highlighted_item_style.to_config_or(None, None)?,
-            current_item_style: value.current_item_style.to_config_or(None, None)?,
+            current_item_style,
             marked_item_style: Style::default(),
-            hovered_item_style: Style::default(),
+            hovered_item_style,
             browser_song_format: TryInto::<SongFormat>::try_into(value.browser_song_format)?,
             preview_label_style: value.preview_label_style.to_config_or(None, None)?,
             preview_metadata_group_style: value
@@ -462,5 +475,103 @@ impl TryFrom<UiConfigFile> for UiConfig {
             lyrics: value.lyrics.try_into()?,
             border_symbol_sets: border_set_lib,
         })
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod hovered_style_tests {
+    use ratatui::style::{Color, Modifier};
+
+    use super::{UiConfig, UiConfigFile};
+
+    fn parse(theme: &str) -> UiConfig {
+        ron::from_str::<UiConfigFile>(theme)
+            .expect("the theme snippet parses")
+            .try_into()
+            .expect("the theme snippet converts")
+    }
+
+    const INDEPENDENT_HOVER_THEME: &str = r##"#![enable(implicit_some)]
+#![enable(unwrap_newtypes)]
+#![enable(unwrap_variant_newtypes)]
+(
+    highlighted_item_style: (fg: "white", modifiers: "Bold"),
+    current_item_style: (fg: "#000000", bg: "#347e99", modifiers: "Bold"),
+    hovered_item_style: (fg: "#ffffff", bg: "#205366", modifiers: "Bold"),
+    text_color: None,
+)"##;
+
+    #[test]
+    fn a_theme_sets_an_independent_hovered_foreground() {
+        let theme = parse(INDEPENDENT_HOVER_THEME);
+        assert_eq!(theme.current_item_style.fg, Some(Color::Rgb(0, 0, 0)));
+        assert_eq!(theme.hovered_item_style.fg, Some(Color::Rgb(255, 255, 255)));
+        assert_eq!(
+            theme.hovered_item_style.bg,
+            Some(Color::Rgb(0x20, 0x53, 0x66)),
+            "the explicit hover background survives when text_color is off"
+        );
+        assert_eq!(theme.hovered_item_style.add_modifier, Modifier::BOLD);
+    }
+
+    #[test]
+    fn an_omitted_hovered_style_inherits_the_current_one() {
+        let mut file = UiConfigFile::stock_default();
+        file.text_color = None;
+        file.hovered_item_style = None;
+        let theme: UiConfig = file.try_into().unwrap();
+        assert_eq!(theme.hovered_item_style, theme.current_item_style);
+    }
+
+    #[test]
+    fn accent_derivation_keeps_the_hovered_foreground_and_modifiers() {
+        let mut theme = parse(INDEPENDENT_HOVER_THEME);
+        let accent = Color::Rgb(0x8f, 0x8f, 0x8f);
+        theme.text_color = Some(accent);
+        crate::config::derive_theme_accents(&mut theme);
+
+        assert_eq!(theme.current_item_style.fg, Some(Color::Rgb(0, 0, 0)));
+        assert_eq!(
+            theme.hovered_item_style.fg,
+            Some(Color::Rgb(255, 255, 255)),
+            "deriving the accent must not copy current_item_style.fg onto hover"
+        );
+        assert_eq!(theme.hovered_item_style.add_modifier, Modifier::BOLD);
+        assert_eq!(
+            theme.current_item_style.bg,
+            Some(crate::config::scale_color(accent, 0.50))
+        );
+        assert_eq!(
+            theme.hovered_item_style.bg,
+            Some(crate::config::scale_color(accent, 0.58)),
+            "the accent still owns the hover background"
+        );
+    }
+
+    #[test]
+    fn an_omitted_hovered_style_still_gets_the_accent_background() {
+        let theme_without_hover = r##"#![enable(implicit_some)]
+#![enable(unwrap_newtypes)]
+#![enable(unwrap_variant_newtypes)]
+(
+    current_item_style: (fg: "#000000", bg: "#347e99", modifiers: "Bold"),
+    hovered_item_style: None,
+    text_color: Some("#8f8f8f"),
+)"##;
+        let mut theme = parse(theme_without_hover);
+        let accent = Color::Rgb(0x8f, 0x8f, 0x8f);
+        crate::config::derive_theme_accents(&mut theme);
+
+        assert_eq!(theme.hovered_item_style.fg, Some(Color::Rgb(0, 0, 0)));
+        assert_eq!(theme.hovered_item_style.add_modifier, Modifier::BOLD);
+        assert_eq!(
+            theme.hovered_item_style.bg,
+            Some(crate::config::scale_color(accent, 0.58))
+        );
+        assert_ne!(
+            theme.hovered_item_style.bg, theme.current_item_style.bg,
+            "the derived hover background stays distinct from selection"
+        );
     }
 }

@@ -796,7 +796,6 @@ pub(crate) fn hover_line(line: &mut ratatui::text::Line) {
 /// the active tab highlight share the same accent, and the seekbar follows.
 pub(crate) fn derive_theme_accents(theme: &mut UiConfig) {
     let Some(base) = theme.text_color else {
-        theme.hovered_item_style = theme.current_item_style;
         return;
     };
     theme.borders_style.fg = Some(base);
@@ -804,7 +803,10 @@ pub(crate) fn derive_theme_accents(theme: &mut UiConfig) {
     theme.current_item_style.bg = Some(scale_color(base, 0.50));
     theme.marked_item_style = theme.current_item_style;
     theme.marked_item_style.bg = Some(scale_color(base, 0.65));
-    theme.hovered_item_style = theme.current_item_style;
+    // Only the hover background is accent-derived. The hovered style's own
+    // foreground and modifiers stay intact (and an omitted style was seeded
+    // from `current_item_style` at parse time), so hover and selection can
+    // carry independent inks.
     theme.hovered_item_style.bg = Some(scale_color(base, 0.58));
     theme.cava.bar_color = crate::config::theme::cava::CavaColor::Single(
         base.into_crossterm(),

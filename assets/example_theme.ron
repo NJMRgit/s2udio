@@ -16,6 +16,10 @@
     ),
     highlighted_item_style: (fg: "white", modifiers: "Bold"),
     current_item_style: (bg: "#4b4b4b", modifiers: "Bold"),
+    // Optional: the row under the mouse. Omit it to inherit
+    // current_item_style; set fg/bg/modifiers here for an independent hover
+    // look. With text_color set, accent derivation still replaces the bg.
+    hovered_item_style: (bg: "#575757", modifiers: "Bold"),
     text_color: "#8f8f8f",
     borders_style: (fg: "#4b4b4b"),
     highlight_border_style: (fg: "#4b4b4b"),
